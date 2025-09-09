@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+  <meta charset="UTF-8">
+  <title>PhotoKioskPage</title>
+  <style>
+  @font-face {
+            font-family: 'pt';
+            font-style: normal;
+            src: url(http://jay.oslab/fonts/PretendardVariable.ttf);
+        }
+* { font-family: 'pt' !important; }
+    body {
+      margin: 0;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      background: white;
+    }
+
+    #cameraContainer {
+      position: relative;
+      width: 440px;
+      height: 330px;
+    }
+
+    canvas {
+      border-radius: 1rem;
+      position: absolute;
+      top: 0;
+      left: 0;
+    }
+
+    #video {
+      display: none;
+    }
+
+    #flash {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: white;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s ease-out;
+      z-index: 999;
+    }
+
+    #status {
+	    font-weight: bold;
+      position: absolute;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: white;
+      font-size: 24px;
+      text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+    }
+
+  </style>
+</head>
+
+<body>
+<div>
+  <div style="width:465px; display: flex; justify-content: space-between; align-content: center;">
+      <img src="http://jay.oslab/oslab_logo.png" style="width: auto; height: 32px; display: inline;" />
+      <p style="font-size: 1.17rem; margin: 0; font-weight: bold; line-height: 2rem;">포토 키오스크</p>
+  </div>
+  <h3 id="heading" style="letter-spacing: -0.025em;">손으로 'V' 자를 만들면 사진이 촬영되고 즉시 출력됩니다.</h3>
+
+  <div id="cameraContainer">
+    <video id="video" width="465" height="350" autoplay muted playsinline></video>
+    <canvas id="canvas" width="465" height="350"></canvas>
+    <div id="flash"></div>
+    <div id="status"></div>
+  </div>
+</div>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <!--IMPORTANT: BE SURE YOU HONOR THIS JS LOAD ORDER-->
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/cptable.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/cputils.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/JSESCPOSBuilder.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/JSPrintManager.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/zip.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/zip-ext.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/deflate.js"></script>
+
+  <script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const flash = document.getElementById('flash');
+    const statusDiv = document.getElementById('status');
+    const heading = document.getElementById('#heading');
+    // const printerStatus = document.getElementById('printStatus');
+    //const connectBtn = document.getElementById('connectPrinterBtn');
+
+    // let printerPort = null;
+    let vSignStartTime = null;
+    let vSignCaptured = false;
+    const captureDelay = 3;
+    // 프린터 연결 핸들러 전체 교체
+
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+
+    hands.setOptions({
+      maxNumHands: 1,
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.7,
+      modelComplexity: 1
+    });
+            function userChoice(landmarks, handedness) {
+            const isRightHand = handedness === 'Right';
+
+            // 엄지손가락 상태 (위/아래)
+            const thumbState = isRightHand
+                ? landmarks[4].x < landmarks[3].x  // 오른손: 엄지가 왼쪽 방향
+                : landmarks[4].x > landmarks[3].x; // 왼손: 엄지가 오른쪽 방향
+
+            // 각 손가락 끝의 Y 좌표 비교
+            const indexUp = landmarks[8].y < landmarks[6].y;
+            const middleUp = landmarks[12].y < landmarks[10].y;
+            const ringUp = landmarks[16].y < landmarks[14].y;
+            const pinkyUp = landmarks[20].y < landmarks[18].y;
+            const thumbUp = landmarks[4].y < landmarks[2].y;
+
+            // 숫자 제스처 인식
+            return thumbState + indexUp + middleUp + ringUp + pinkyUp;
+        }
+
+    function isVSign(landmarks, handedness) {
+      const isRightHand = handedness === 'Right';
+
+      // 엄지손가락 상태 (위/아래)
+      const thumbState = isRightHand
+        ? landmarks[4].x < landmarks[3].x  // 오른손: 엄지가 왼쪽 방향
+        : landmarks[4].x > landmarks[3].x; // 왼손: 엄지가 오른쪽 방향
+
+      // 각 손가락 끝의 Y 좌표 비교
+      const indexUp = landmarks[8].y < landmarks[6].y;
+      const middleUp = landmarks[12].y < landmarks[10].y;
+      const ringUp = landmarks[16].y < landmarks[14].y;
+      const pinkyUp = landmarks[20].y < landmarks[18].y;
+
+      // V 사인 조건
+      return !thumbState &&    // 엄지 접힘
+        indexUp &&        // 검지 펴짐
+        middleUp &&       // 중지 펴짐
+        !ringUp &&        // 약지 접힘
+        !pinkyUp;         // 소지 접힘
+    }
+
+    function showFlashEffect() {
+      flash.style.opacity = 1;
+      setTimeout(() => flash.style.opacity = 0, 150);
+    }
+
+    async function captureImage() {
+      try {
+        // 이미지 캡처
+        const tempCanvas = document.createElement('canvas');
+        tempCanvas.width = video.videoWidth;
+        tempCanvas.height = video.videoHeight;
+        const tempCtx = tempCanvas.getContext('2d');
+        tempCtx.drawImage(video, 0, 0);
+        // 이미지 저장
+        const link = document.createElement('a');
+        link.href = tempCanvas.toDataURL("image/jpeg");
+        link.download = `${Date.now()}.jpg`;
+        link.click();
+
+        // 영수증 출력
+        statusDiv.textContent = '촬영 완료! 사진이 출력됩니다.';
+        setTimeout(() => statusDiv.textContent = '', 5000);
+    } catch (err) {
+    	console.log('g');
+    }
+   }
+
+
+    hands.onResults(results => {
+      ctx.save();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+
+      if (results.multiHandLandmarks) {
+        results.multiHandLandmarks.forEach((landmarks, index) => {
+          const handedness = results.multiHandedness[index].label;
+
+          drawConnectors(ctx, landmarks, HAND_CONNECTIONS, { color: '#00FF00', lineWidth: 2 });
+          drawLandmarks(ctx, landmarks, { color: '#FF0000', lineWidth: 1 });
+
+	  heading.textContent = '➡️  퀴즈로 이동';
+          if (userChoice(landmarks, handedness) == 5)
+	    location.href = './quiz.html';
+
+
+          if (isVSign(landmarks, handedness)) {
+            const currentTime = Date.now();
+            if (!vSignStartTime) {
+              vSignStartTime = currentTime;
+              statusDiv.textContent = 'V 사인 감지됨..';
+            }
+
+            const elapsed = (currentTime - vSignStartTime) / 1000;
+            const progress = Math.min(elapsed / captureDelay, 1);
+
+            // 원형 타이머
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+            const radius = 40;
+
+            // 배경 원
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+            ctx.lineWidth = 6;
+            ctx.stroke();
+
+            // 진행 바
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, radius, -Math.PI / 2, (-Math.PI / 2) + (Math.PI * 2 * progress));
+            ctx.strokeStyle = '#00FF00';
+            ctx.lineWidth = 6;
+            ctx.stroke();
+
+            // 텍스트
+            ctx.fillStyle = '#00FF00';
+            ctx.font = 'bold 24px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText(`${Math.ceil(captureDelay - elapsed)}초`, centerX, centerY + 8);
+
+            if (elapsed >= captureDelay && !vSignCaptured) {
+              captureImage();
+              showFlashEffect();
+              vSignCaptured = true;
+              vSignStartTime = null;
+            }
+          } else {
+            vSignStartTime = null;
+            vSignCaptured = false;
+            statusDiv.textContent = '';
+          }
+        });
+      }
+      ctx.restore();
+    });
+
+    const camera = new Camera(video, {
+      onFrame: async () => {
+        try {
+          await hands.send({ image: video });
+        } catch (error) {
+          console.error('Error processing frame:', error);
+        }
+      },
+      width: 440,
+      height: 330
+    });
+
+    camera.start().catch(error => {
+      console.error('Camera start failed:', error);
+    });
+  </script>
+</body>
+
+</html>

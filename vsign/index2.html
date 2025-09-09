@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <title>PhotoKioskPage</title>
+    <style>
+        @font-face {
+            font-family: 'pt';
+            font-style: normal;
+            src: url(http://jay.oslab/fonts/PretendardVariable.ttf);
+        }
+
+        * {
+            font-family: 'pt' !important;
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background: white;
+        }
+
+        #cameraContainer {
+            position: relative;
+            width: 440px;
+            height: 330px;
+        }
+
+        canvas {
+            border-radius: 1rem;
+            position: absolute;
+            top: 0;
+            left: 0;
+        }
+
+        #video {
+            display: none;
+        }
+
+        #flash {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: white;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s ease-out;
+            z-index: 999;
+        }
+
+        #status {
+            font-weight: bold;
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: white;
+            font-size: 24px;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+        }
+    </style>
+</head>
+
+<body>
+    <div>
+        <div style="width:465px; display: flex; justify-content: space-between; align-content: center;">
+            <img src="http://jay.oslab/oslab_logo.png" style="width: auto; height: 32px; display: inline;" />
+            <p style="font-size: 1.17rem; margin: 0; font-weight: bold; line-height: 2rem;">포토 키오스크</p>
+        </div>
+        <h3 id="heading" style="letter-spacing: -0.025em;">손으로 'V' 자 만들기: 사진 찍기 / '5' 만들기: 퀴즈 풀고 쿠폰 받기</h3>
+
+        <div id="cameraContainer">
+            <video id="video" width="465" height="350" autoplay muted playsinline></video>
+            <canvas id="canvas" width="465" height="350"></canvas>
+            <div id="flash"></div>
+            <div id="status"></div>
+        </div>
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/cptable.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/cputils.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/JSESCPOSBuilder.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/JSPrintManager.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/zip.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/zip-ext.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/deflate.js"></script>
+
+    <script>
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const flash = document.getElementById('flash');
+        const statusDiv = document.getElementById('status');
+        const heading = document.getElementById('heading');
+
+        let vSignStartTime = null;
+        let fiveSignStartTime = null;
+        let vSignCaptured = false;
+        let fiveSignCaptured = false;
+        const captureDelay = 3;
+
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7,
+            modelComplexity: 1
+        });
+
+        function isVSign(landmarks) {
+            // 각 손가락 끝의 Y 좌표 비교
+            const indexUp = landmarks[8].y < landmarks[6].y;
+            const middleUp = landmarks[12].y < landmarks[10].y;
+            const ringDown = landmarks[16].y > landmarks[14].y;
+            const pinkyDown = landmarks[20].y > landmarks[18].y;
+            const thumbFolded = Math.abs(landmarks[4].x - landmarks[2].x) > Math.abs(landmarks[4].x - landmarks[3].x);
+
+            // V 사인 조건
+            return thumbFolded && indexUp && middleUp && ringDown && pinkyDown;
+        }
+
+        function isFive(landmarks) {
+            const thumbUp = landmarks[4].y < landmarks[2].y;
+            const indexUp = landmarks[8].y < landmarks[6].y;
+            const middleUp = landmarks[12].y < landmarks[10].y;
+            const ringUp = landmarks[16].y < landmarks[14].y;
+            const pinkyUp = landmarks[20].y < landmarks[18].y;
+
+            return thumbUp && indexUp && middleUp && ringUp && pinkyUp;
+        }
+
+        function showFlashEffect() {
+            flash.style.opacity = 1;
+            setTimeout(() => flash.style.opacity = 0, 150);
+        }
+
+        async function captureImage() {
+            try {
+                const tempCanvas = document.createElement('canvas');
+                tempCanvas.width = video.videoWidth;
+                tempCanvas.height = video.videoHeight;
+                const tempCtx = tempCanvas.getContext('2d');
+                tempCtx.drawImage(video, 0, 0);
+                const link = document.createElement('a');
+                link.href = tempCanvas.toDataURL("image/jpeg");
+                link.download = `${Date.now()}.jpg`;
+                link.click();
+
+                statusDiv.textContent = '촬영 완료! 사진이 출력됩니다.';
+                setTimeout(() => statusDiv.textContent = '', 5000);
+            } catch (err) {
+                console.error('Error capturing image:', err);
+                statusDiv.textContent = '촬영 실패.';
+                setTimeout(() => statusDiv.textContent = '', 5000);
+            }
+        }
+
+        hands.onResults(results => {
+            ctx.save();
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+
+            if (results.multiHandLandmarks) {
+                results.multiHandLandmarks.forEach((landmarks, index) => {
+                    const handedness = results.multiHandedness[index].label;
+
+                    drawConnectors(ctx, landmarks, HAND_CONNECTIONS, { color: '#00FF00', lineWidth: 2 });
+                    drawLandmarks(ctx, landmarks, { color: '#FF0000', lineWidth: 1 });
+
+                    if (isFive(landmarks)) {
+                        const currentTime = Date.now();
+                        if (!fiveSignStartTime) {
+                            fiveSignStartTime = currentTime;
+                            heading.textContent = '🖐️ 숫자 5 감지됨. 퀴즈로 이동 대기';
+			} else { heading.textContent = '손으로 \'V\' 자 만들기: 사진 찍기 / \'5\' 만들기: 퀴즈 풀고 쿠폰 받기'}
+
+                        const elapsed = (currentTime - fiveSignStartTime) / 1000;
+                        const progress = Math.min(elapsed / captureDelay, 1);
+
+                        // 원형 타이머 (숫자 5 감지 시)
+                        const centerX = canvas.width / 2;
+                        const centerY = canvas.height / 2 + 60; // 타이머 위치 조정
+                        const radius = 30;
+
+                        ctx.beginPath();
+                        ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+                        ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+                        ctx.lineWidth = 4;
+                        ctx.stroke();
+
+                        ctx.beginPath();
+                        ctx.arc(centerX, centerY, radius, -Math.PI / 2, (-Math.PI / 2) + (Math.PI * 2 * progress));
+                        ctx.strokeStyle = '#0000FF';
+                        ctx.lineWidth = 4;
+                        ctx.stroke();
+
+                        ctx.fillStyle = '#0000FF';
+                        ctx.font = 'bold 18px Arial';
+                        ctx.textAlign = 'center';
+                        ctx.fillText(`${Math.ceil(captureDelay - elapsed)}초`, centerX, centerY + 6);
+
+                        if (elapsed >= captureDelay && !fiveSignCaptured) {
+                            location.href = './quiz.html';
+                            fiveSignCaptured = true;
+                            fiveSignStartTime = null;
+                        }
+                    } else {
+                        fiveSignStartTime = null;
+                        fiveSignCaptured = false;
+                    }
+
+
+                    if (isVSign(landmarks)) {
+                        const currentTime = Date.now();
+                        if (!vSignStartTime) {
+                            vSignStartTime = currentTime;
+                            statusDiv.textContent = '✌️ V 사인 감지됨. 사진 촬영 대기';
+                        }
+
+                        const elapsed = (currentTime - vSignStartTime) / 1000;
+                        const progress = Math.min(elapsed / captureDelay, 1);
+
+                        // 원형 타이머 (V 사인 감지 시)
+                        const centerX = canvas.width / 2;
+                        const centerY = canvas.height / 2 - 60; // 타이머 위치 조정
+                        const radius = 30;
+
+                        ctx.beginPath();
+                        ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+                        ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+                        ctx.lineWidth = 4;
+                        ctx.stroke();
+
+                        ctx.beginPath();
+                        ctx.arc(centerX, centerY, radius, -Math.PI / 2, (-Math.PI / 2) + (Math.PI * 2 * progress));
+                        ctx.strokeStyle = '#00FF00';
+                        ctx.lineWidth = 4;
+                        ctx.stroke();
+
+                        ctx.fillStyle = '#00FF00';
+                        ctx.font = 'bold 18px Arial';
+                        ctx.textAlign = 'center';
+                        ctx.fillText(`${Math.ceil(captureDelay - elapsed)}초`, centerX, centerY + 6);
+
+
+                        if (elapsed >= captureDelay && !vSignCaptured) {
+                            captureImage();
+                            showFlashEffect();
+                            vSignCaptured = true;
+                            vSignStartTime = null;
+                        }
+                    } else {
+                        vSignStartTime = null;
+                        vSignCaptured = false;
+                        if (!fiveSignStartTime) {
+                            statusDiv.textContent = '';
+                            heading.textContent = "손으로 'V' 자 만들기: 사진 찍기 / '5' 만들기: 퀴즈 풀고 쿠폰 받기";
+                        }
+                    }
+                });
+            } else {
+                vSignStartTime = null;
+                vSignCaptured = false;
+                fiveSignStartTime = null;
+                fiveSignCaptured = false;
+                statusDiv.textContent = '';
+                heading.textContent = "손으로 'V' 자 만들기: 사진 찍기 / '5' 만들기: 퀴즈 풀고 쿠폰 받기";
+            }
+            ctx.restore();
+        });
+
+        const camera = new Camera(video, {
+            onFrame: async () => {
+                try {
+                    await hands.send({ image: video });
+                } catch (error) {
+                    console.error('Error processing frame:', error);
+                }
+            },
+            width: 440,
+            height: 330
+        });
+
+        camera.start().catch(error => {
+            console.error('Camera start failed:', error);
+        });
+    </script>
+</body>
+
+</html>

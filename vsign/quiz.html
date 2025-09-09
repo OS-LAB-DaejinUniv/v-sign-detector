@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <title>QuizPage</title>
+    <style>
+        @font-face {
+            font-family: 'pt';
+            font-style: normal;
+            src: url(http://jay.oslab/fonts/PretendardVariable.ttf);
+        }
+
+        * {
+            font-family: 'pt' !important;
+        }
+
+        p { margin: 0; padding: 0; font-size: 18px; font-weight: 500; }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background: white;
+        }
+
+        #cameraContainer {
+            position: relative;
+            width: 80px;
+            height: 60px;
+        }
+
+        canvas {
+            border-radius: 1rem;
+            position: absolute;
+            bottom: -98px;
+            right: -385px;
+        }
+
+        #video {
+            display: none;
+        }
+
+        #flash {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: white;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s ease-out;
+            z-index: 999;
+        }
+
+        #status {
+            font-weight: bold;
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: 333;
+            font-size: 24px;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+        }
+
+        #quizContainer {
+            width: 465px;
+            height: 350px;
+            display: flex;
+            flex-direction: column;
+            background-color: #faf9fb;
+            border-radius: 1rem;
+            padding: .9rem;
+        }
+
+        #quizContent {
+            padding-bottom: 10px;
+        }
+
+        #header-right {
+            color: #3182F6;
+        }
+    </style>
+</head>
+
+<body>
+    <div>
+        <div style="width:465px; display: flex; justify-content: space-between; align-content: center;">
+            <img src="http://jay.oslab/oslab_logo.png" style="width: auto; height: 32px; display: inline;" />
+            <p style="font-size: 1.17rem; margin: 0; font-weight: bold; line-height: 2rem;" id="header-right" time="0">Quiz</p>
+        </div>
+        <h3 style="letter-spacing: -0.025em;">다섯 문제를 모두 맞히면 CU 상품권을 드립니다!</h3>
+
+        
+        <div id="quizContainer">
+            <p id="quizContent" style="margin-bottom: 10px;">페이지를 로드하는 중..</p>
+            <p id="quizOption"></p>
+            <p id="quizOption"></p>
+            <p id="quizOption"></p>
+            <p id="quizOption"></p>
+
+            <p style="padding-top: 1rem;" id="quizOption">(손으로 선택할 번호를 나타내세요)</p>
+            <div id="status"></div>
+            <div id="cameraContainer">
+            <video id="video" width="465" height="350" autoplay muted playsinline></video>
+        </div>
+        <canvas id="canvas" width="80" height="60"></canvas>
+        </div>
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <!--IMPORTANT: BE SURE YOU HONOR THIS JS LOAD ORDER-->
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/cptable.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/cputils.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/JSESCPOSBuilder.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/JSPrintManager.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/zip.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/zip-ext.js"></script>
+    <script src="https://jsprintmanager.azurewebsites.net/scripts/deflate.js"></script>
+
+    <script>
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const flash = document.getElementById('flash');
+        const statusDiv = document.getElementById('status');
+        const headerRight = document.getElementById('header-right');
+        const leftTimePerQuiz = 10000;
+        let leftTime = leftTimePerQuiz;
+        let currentUserChoice = -1;
+
+        let timer;
+
+        function delay(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        async function generateQuiz() {
+            const prompt = `
+You are an AI bot that creates a challenging 5 quiz collection about the Computer Science.
+specific domain is Database, Operating system (Theory and UNIX), overall Backend, Embedded System (Arduino), and the C programming language.
+The quiz question must be Korean.
+The number of options per quiz question is fixed 4 and correct anser is fixed to 1.
+The quiz must be returned as a stringified JSON object.
+The object must have following structure: { question: string, options: string[], answer: int}.
+Here is an example. Check out the example below and ONLY TO FOLLOW THE STYLE OF THE EXAMPLE.
+DO NOT FOLLOW THE CONTENTS OF THE EXAMPLE.
+    {0:
+    {question: 다음 문제을 읽고 질문에 대한 답을 선택하세요. www.naver.com:80/news/sports.html
+    도메인 주소에 들어있는 정보에 해당되지 않는 것을 고르시오.,
+    options: [하이퍼링크, 웹서버 주소, 포트번호, 웹페이지 파일명], answer: 0},
+    1: {question:쇼핑몰 웹페이지를 제작할 때 쿠폰 이미지를 브라우저 화면에 고정해서 표시하고자 한다.
+    즉 웹페이지를 위 아래 스크롤을 해도 쿠폰이미지는 이동하지 않고 그 자리에 고정되도록 할 때 적합한 구문은 무엇인가?,
+    options: [position : absolute,  position : relative, 
+    position : fixed Correct, position : no-scroll], answer: 2},
+    2: {question: 시프트 연산 중에서 “버려지는 비트를 반대편 끝 위치로 다시 집어넣어 돌려주는” 연산은 무엇인가?,
+    options: [산술 시프트(Arithmetic shift), 논리 시프트(Logical shift), 절대 시프트(Absolute shift),
+    순환 시프트(Circular shift), answer: 3]}, 3: {question: CPU가 커널 모드로 전환되는 상황이 아닌 것은?,
+    options: [입출력 장치에서 이벤트 발생 시, 시스템 호출 발생 시, 함수 호출 시, 인터럽트 수신 시, 문자열 출력 시], answer: 2},
+    4: {question: SQL의 설명으로 옳은 것 고르시오, options: [데이터를 튜플 단위로 처리한다., 절차적 데이터 질의어이다.,
+    레코드를 집합 단위로 처리한다., 먼저 원하는 데이터의 접근 경로를 명세해야 한다., 표준으로 제정되어 있어 DBMS에 무관하게 문법이 통일되어 있다.,
+    5: {question: 참조 무결성에 대한 설명으로 올바른 것을 고르시오, options: [무결성 제약조건이 필수가 아닌 상황은 대표적으로 2가지 존재한다.,
+    외래키는 참조 릴레이션에서 나타날 수도 있다., 외래키 값은 피참조 릴레이션의 기본값 중의 하나여야 한다., null값은 나타날 수 없다.,
+    피참조 릴레이션에서 후보키로 표현된 외래키를 특수 키라고 한다.], answer: 2}]},
+    6: {question: 다음 문제을 읽고 질문에 대한 답을 선택하세요. www.naver.com:80/news/sports.html
+    도메인 주소에 들어있는 정보에 해당되지 않는 것을 고르시오.,
+    options: [하이퍼링크, 웹서버 주소, 포트번호, 웹페이지 파일명], answer: 0},
+    7: {question: RTC(리얼 타임 클럭) 칩의 기능에 대하여 잘못된 설명을 고르시오.,
+    options: [호스트 시스템의 전원으로 작동하여 별도의 전지가 필요 없다., 전원 차단 시에도 시간을 유지할 수 있다., 처리 능력이 떨어지는 저사양 임베디드 시스템에서만 사용하고 PC 등에서는 사용하지 않는다., 내부 클럭 오실레이터를 사용하여 시간을 계산한다., 최초  시간 설정 이후 값을 재지정할 수 없다.]
+    answer: 4}
+    SET QUIZ LEVEL: HIGH
+    especially the first question QUIZ LEVEL: VERY EASY AND LOOOOW`;
+            let format = `
+            {"contents": [{"parts": [{"text": "${prompt}"}]}],"generationConfig": {"response_mime_type": "application/json"}}`;
+	const apikey = '';
+
+		return await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-04-17:generateContent?key='{apikey}', {
+                headers: { "Content-type": "application/json" },
+                method: 'POST',
+                body: format
+            })
+                .then(r => r.json())
+                .then(r => JSON.parse(r.candidates[0].content.parts[0].text));
+        }
+
+        let quiz = generateQuiz().then(r => {
+            currentPage = 0;
+            quiz = r;
+            displayQuiz(quiz[currentPage].question, quiz[currentPage].options, -1);
+            setInterval(async () => {
+            leftTime -= 1000;
+            headerRight.textContent = `${Math.floor(leftTime / 1000)}초 후 채점`;
+            if (leftTime <= 0) {
+                console.log(`[타이머 끝] 정답: ${quiz[currentPage].answer} / 사용자 선택: ${currentUserChoice - 1}`);
+                if (currentUserChoice - 1 == quiz[currentPage].answer) {
+                    if (currentPage == 4) {
+                        headerRight.textContent = '🎉 상품권이 발급됩니다!';
+                        await delay(3000);
+                        issueCoupon();
+			history.go(-1);
+                    }
+			headerRight.textContent = '➡️  다음으로 넘어갑니다';
+                        await delay(500);
+			currentPage++;
+                    if (currentPage < quiz.length)
+                        displayQuiz(quiz[currentPage].question, quiz[currentPage].options, -1);
+                } else {
+                    headerRight.textContent = '❌ 게임 오버!';
+                    await delay(3000);
+                    history.go(-1);
+                }
+                leftTime = leftTimePerQuiz;
+                currentUserChoice = -1;
+            }
+        }, 1000);
+        });
+
+        let vSignStartTime = null;
+        let vSignCaptured = false;
+        const captureDelay = 5;
+        let currentPage = -1;
+
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7,
+            modelComplexity: 1
+        });
+
+        function userChoice(landmarks, handedness) {
+            const isRightHand = handedness === 'Right';
+
+            // 엄지손가락 상태 (위/아래)
+            const thumbState = isRightHand
+                ? landmarks[4].x < landmarks[3].x  // 오른손: 엄지가 왼쪽 방향
+                : landmarks[4].x > landmarks[3].x; // 왼손: 엄지가 오른쪽 방향
+
+            // 각 손가락 끝의 Y 좌표 비교
+            const indexUp = landmarks[8].y < landmarks[6].y;
+            const middleUp = landmarks[12].y < landmarks[10].y;
+            const ringUp = landmarks[16].y < landmarks[14].y;
+            const pinkyUp = landmarks[20].y < landmarks[18].y;
+            const thumbUp = landmarks[4].y < landmarks[2].y;
+
+            // 숫자 제스처 인식
+            return thumbState + indexUp + middleUp + ringUp + pinkyUp;
+        }
+
+        async function issueCoupon() {
+            try {
+                const link = document.createElement('a');
+                link.href = 'data:text/plain,';
+                link.download = `COUPON`;
+                link.click();
+
+                setTimeout(() => headerRight.textContent = '', 5000);
+
+            } catch (err) {
+                console.log('g');
+            }
+        }
+
+        function displayQuiz(title, options, hint) {
+            const quizContent = document.getElementById('quizContent');
+            const quizOption = document.getElementById('quizOption');
+
+            quizContent.innerHTML = `${currentPage !== -1 ? `【 ${currentPage + 1} 】 ` : ''}` + title;
+            if (options == null) return;
+            quizOption.innerHTML = options.map((option, index) => `<p style="${hint == index ? 'color: red;' : ''}">${index + 1}. ${option}</p>`).join('');
+        }
+
+        hands.onResults(results => {
+            console.log(currentPage)
+            ctx.save();
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+        
+
+            if (currentPage === -1) {
+                console.log("문제 생성중");
+                displayQuiz("Gemini 2.5 Flash로 문제를 만들고 있어요..", null);
+                return;
+
+            } else {
+                console.log("출제완료");
+                if (results.multiHandLandmarks) {
+                    results.multiHandLandmarks.forEach((landmarks, index) => {
+                        const handedness = results.multiHandedness[index].label;
+                        
+                        drawConnectors(ctx, landmarks, HAND_CONNECTIONS, { color: '#00FF00', lineWidth: 2 });
+                        drawLandmarks(ctx, landmarks, { color: '#FF0000', lineWidth: 1 });
+                        
+                        const choice = userChoice(landmarks, handedness);
+                        currentUserChoice = choice;
+                        console.log('User choice:', choice);
+                        displayQuiz(quiz[currentPage].question, quiz[currentPage].options, choice - 1);
+                    });
+                }
+            } 
+            ctx.restore();
+        });
+
+        const camera = new Camera(video, {
+            onFrame: async () => {
+                try {
+                    await hands.send({ image: video });
+                } catch (error) {
+                    console.error('Error processing frame:', error);
+                    history.go(-1);
+                }
+            },
+            width: 440,
+            height: 330
+        });
+
+        camera.start().catch(error => {
+            console.error('Camera start failed:', error);
+            history.go(-1);
+        });
+    </script>
+</body>
+
+</html>
